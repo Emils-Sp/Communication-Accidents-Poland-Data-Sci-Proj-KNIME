@@ -1,0 +1,39 @@
+import pandas as pd
+import requests
+
+INPUT_CSV = "sentencje.csv"
+OUTPUT_CSV = "embeddingi.csv"
+TEXT_COL = "textContent_Arr[0] (filtered)"
+BATCH_SIZE = 32
+BASE_URL = "http://localhost:1234/v1"
+
+# Pobiera automatycznie nazwę załadowanego modelu z LM Studio
+models = requests.get(f"{BASE_URL}/models", timeout=10).json()["data"]
+model_id = next((m["id"] for m in models if "embed" in m["id"].lower()), models[0]["id"])
+print(f"Model: {model_id}")
+
+df = pd.read_csv(INPUT_CSV)
+texts = [
+    t.strip()[:6000] if t.strip() else "brak tekstu"
+    for t in df[TEXT_COL].fillna("").astype(str)
+]
+
+all_embeddings = []
+for i in range(0, len(texts), BATCH_SIZE):
+    batch = texts[i : i + BATCH_SIZE]
+    r = requests.post(
+        f"{BASE_URL}/embeddings",
+        json={"model": model_id, "input": batch},
+        timeout=120,
+    )
+    r.raise_for_status()
+    data = sorted(r.json()["data"], key=lambda x: x["index"])
+    all_embeddings.extend([[round(v, 6) for v in item["embedding"]] for item in data])
+    print(f"{min(i + BATCH_SIZE, len(texts))}/{len(texts)}")
+
+emb_df = pd.DataFrame(
+    all_embeddings,
+    columns=[f"emb_{j}" for j in range(len(all_embeddings[0]))],
+)
+pd.concat([df.reset_index(drop=True), emb_df], axis=1).to_csv(OUTPUT_CSV, index=False)
+print(f"Gotowe -> {OUTPUT_CSV}")
